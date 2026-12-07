@@ -1,0 +1,8 @@
+# Personal / local-only — never publish
+CLAUDE.md
+DECISIONS.md
+server.js
+styles.html
+tools/
+.claude/
+.DS_Store
