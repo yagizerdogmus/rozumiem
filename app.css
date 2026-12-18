@@ -265,3 +265,42 @@ button { font-family: inherit; cursor: pointer; color: inherit; }
 /* ───────── Confetti ───────── */
 .confetti { position: fixed; top: -12px; width: 9px; height: 13px; z-index: 60; border-radius: 2px; pointer-events: none; animation: fall linear forwards; }
 @keyframes fall { to { transform: translateY(105vh) rotate(720deg); opacity: .9; } }
+
+/* ---------- 2026-12-18: length picker · flip card · 3 grades ---------- */
+.lenpick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0 0 14px; }
+.lenbtn { border: 2px solid var(--ink); border-radius: 99px; padding: 9px 0; background: var(--peach-2); color: var(--ink-soft);
+  font-family: "Fredoka"; font-weight: 600; font-size: 14px; transition: transform .1s; }
+.lenbtn:active { transform: scale(.96); }
+.lenbtn.on { background: var(--violet); color: #fff; box-shadow: 0 3px 0 var(--ink); }
+
+.fcard { cursor: pointer; transition: transform .17s ease-in; transform-origin: center; -webkit-tap-highlight-color: transparent; }
+.fcard.flipping { transform: perspective(900px) rotateY(90deg); }
+.fcard.flipped { cursor: default; }
+.card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.card-top .card-tag { margin: 0; }
+.state-tag { font-family: "Fredoka"; font-weight: 600; font-size: 11px; letter-spacing: .06em; text-transform: uppercase;
+  padding: 4px 10px; border-radius: 99px; border: 2px solid var(--ink); }
+.s-new { background: var(--yellow); color: var(--ink); }
+.s-learning { background: var(--orange); color: #fff; }
+.s-review { background: var(--mint-2); color: var(--mint-d); border-color: var(--mint-d); }
+.s-known { background: var(--card); color: var(--ink-soft); border-style: dashed; }
+.fliphint { margin-top: 22px; padding: 18px; text-align: center; border: 2px dashed var(--lilac); border-radius: 16px;
+  color: var(--violet); font-family: "Fredoka"; font-weight: 600; font-size: 15px; }
+.fliphint span { display: inline-block; font-size: 18px; margin-right: 4px; }
+#back:not(:empty) { margin-top: 18px; }
+#back .img-emoji { margin-top: 0; }
+
+.grades { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 16px; }
+.gbtn { border: 2.5px solid var(--ink); border-radius: var(--r-sm); padding: 12px 4px 10px; box-shadow: var(--sh-hard);
+  font-family: "Fredoka"; font-weight: 700; font-size: 16px; color: var(--ink); transition: transform .1s, box-shadow .1s;
+  display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.gbtn small { font-family: "DM Sans"; font-weight: 500; font-size: 11px; opacity: .8; }
+.gbtn:active { transform: translateY(3px); box-shadow: 0 2px 0 var(--ink); }
+.g-again { background: var(--peach); }
+.g-good { background: var(--mint); }
+.g-easy { background: var(--violet); color: #fff; }
+
+.knowit { display: block; margin: 14px auto 0; background: none; border: none; color: var(--ink-soft);
+  font-family: "DM Sans"; font-weight: 600; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; padding: 10px; }
+.dstats { display: inline-block; margin: 0 0 12px; padding: 6px 14px; border-radius: 99px; background: var(--mint-2);
+  color: var(--mint-d); border: 2px solid var(--mint-d); font-family: "Fredoka"; font-weight: 600; font-size: 14px; }

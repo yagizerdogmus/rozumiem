@@ -1,7 +1,7 @@
 /* Offline-first cache. The review loop — including audio — must work with no network.
    NOTE: the audio list is generated to match data.js — rebuild with tools/gen_audio.sh,
    then regenerate this file (see tools/gen_audio.sh notes). */
-const CACHE = "rozumiem-v5";
+const CACHE = "rozumiem-v6";
 const ASSETS = [
   ".", "index.html", "app.css", "app.js", "data.js", "manifest.webmanifest",
   "icon.svg", "audio/p01.m4a", "audio/p02.m4a", "audio/p03.m4a", "audio/p04.m4a", "audio/p05.m4a",

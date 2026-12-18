@@ -11,8 +11,12 @@
 
   const { DECK, VOCAB, NOUNS, STAGES } = window;
   const KEY = "rozumiem.v2";
-  const BOXES = [1, 1, 2, 4, 8, 16, 32];
-  const MISSION_MAX = 4;
+  const OLD_BOXES = [1, 1, 2, 4, 8, 16, 32];   // pre-2026-12-18 scheduler, only for migrating saves
+  // Mission length: he picks 5 / 10 / 15 min (remembered). ~4 cards a minute.
+  const LEN_CARDS = { 5: 20, 10: 40, 15: 60 };
+  const GRADUATE_STEPS = 2;   // a new word needs 2 good looks in one session before it leaves the session
+  const START_EASE = 2.3;     // interval growth per good review (1 → 3 → 7 → 16 → 37 days…)
+  const MAX_AGAIN = 3;        // after 3 "Again"s in one session a word waits until tomorrow (mission always ends)
 
   /* ---------- item index ---------- */
   const ITEMS = {};
@@ -38,13 +42,50 @@
   let S = Object.assign({ srs: {}, log: [], connections: [], captures: [], missions: {} }, load());
   const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 
-  /* ---------- SRS ---------- */
-  function rate(id, got) {
-    const st = S.srs[id] || { box: 0, reps: 0 };
-    st.box = got ? Math.min(st.box + 1, BOXES.length - 1) : 0;
-    st.due = addDays(todayStr(), BOXES[st.box]);
+  /* ---------- spaced repetition ----------
+     Each word: state "learning" (being drilled this session), "review"
+     (spaced out over days, gap grows ×ease each good review) or "known"
+     (he said "I know this already" — only a check every month or two).
+     Grades: again / good / easy. */
+  if (!S.len || !LEN_CARDS[S.len]) S.len = 5;
+  // migrate old Leitner boxes → review cards, keeping their due dates
+  Object.keys(S.srs).forEach(id => {
+    const o = S.srs[id];
+    if (!o.state) S.srs[id] = { state: "review", step: 0, ivl: OLD_BOXES[o.box || 0] || 1, ease: START_EASE, reps: o.reps || 1, lapses: 0, due: o.due || todayStr() };
+  });
+
+  // Pure: what happens to card `prev` if graded `grade`. Returns { st, again }
+  // where `again` = show it again later in this same session.
+  function schedule(prev, grade) {
+    const t = todayStr();
+    const st = prev ? { ...prev } : { state: "learning", step: 0, ivl: 0, ease: START_EASE, reps: 0, lapses: 0 };
     st.reps = (st.reps || 0) + 1;
-    S.srs[id] = st;
+    let again = false;
+    if (st.state === "learning") {
+      if (grade === "again") { st.step = 0; again = true; }
+      else if (grade === "easy") { st.state = "review"; st.ivl = st.lapses ? 2 : 3; }
+      else { st.step = (st.step || 0) + 1; if (st.step >= GRADUATE_STEPS) { st.state = "review"; st.ivl = 1; } else again = true; }
+    } else if (st.state === "review") {
+      if (grade === "again") { st.lapses = (st.lapses || 0) + 1; st.ease = Math.max(1.3, st.ease - 0.2); st.state = "learning"; st.step = 0; again = true; }
+      else if (grade === "easy") { st.ivl = Math.max(st.ivl + 2, Math.round(st.ivl * st.ease * 1.3)); st.ease += 0.15; }
+      else st.ivl = Math.max(st.ivl + 1, Math.round(st.ivl * st.ease));
+    } else { // known
+      if (grade === "again") { st.state = "learning"; st.step = 0; st.ease = START_EASE; again = true; }
+      else st.ivl = Math.round(st.ivl * (grade === "easy" ? 2.5 : 2));
+    }
+    st.ivl = Math.min(st.ivl, 365);
+    st.due = again ? t : addDays(t, st.ivl);
+    return { st, again };
+  }
+  function whenLabel(id, grade) {
+    const { st, again } = schedule(S.srs[id], grade);
+    if (again) return "again soon";
+    const d = st.ivl;
+    return d <= 1 ? "tomorrow" : d < 30 ? `${d} days` : d < 365 ? `${Math.round(d / 30)} mo` : "1 yr";
+  }
+  function markKnown(id) {
+    const ivl = 45 + Math.floor(Math.random() * 31);   // spread the checks out
+    S.srs[id] = { ...(S.srs[id] || { reps: 0, lapses: 0 }), state: "known", step: 0, ivl, ease: START_EASE, due: addDays(todayStr(), ivl) };
   }
   const seen = (id) => !!S.srs[id];
 
@@ -75,21 +116,29 @@
   }
 
   /* ---------- mission builder ---------- */
+  // Reviews that are due come first (unfinished learning words, then oldest due);
+  // whatever room is left goes to new words (each new word costs ~3 looks).
+  // So when reviews pile up, new words pause until you've caught up.
   function buildMission() {
+    const T = LEN_CARDS[S.len];
     const t = todayStr();
     const C = curriculum();
-    const due = C.filter(id => S.srs[id] && S.srs[id].due <= t);
-    const unseen = C.filter(id => !seen(id));
-    const steps = [];
-    unseen.slice(0, 2).forEach(id => steps.push(id));
-    due.forEach(id => { if (steps.length < MISSION_MAX && !steps.includes(id)) steps.push(id); });
-    [...unseen, ...due].forEach(id => { if (steps.length < MISSION_MAX && !steps.includes(id)) steps.push(id); });
-    // guarantee at least one phrase if the pool has one
-    if (steps.length && !steps.some(id => ITEMS[id].kind === "phrase")) {
-      const ph = [...unseen, ...due].find(id => ITEMS[id].kind === "phrase");
-      if (ph) steps[steps.length - 1] = ph;
-    }
-    return steps;
+    const rank = { learning: 0, review: 1, known: 2 };
+    const due = C.filter(id => S.srs[id] && S.srs[id].due <= t)
+      .sort((a, b) => (rank[S.srs[a].state] - rank[S.srs[b].state]) || S.srs[a].due.localeCompare(S.srs[b].due));
+    const reviews = due.slice(0, T);
+    const nNew = Math.max(0, Math.floor((T - reviews.length) / 2.5));
+    const fresh = C.filter(id => !seen(id)).slice(0, nNew);
+    // spread the new words evenly through the reviews
+    const q = reviews.slice();
+    fresh.forEach((id, i) => q.splice(Math.round((i + 1) * reviews.length / (fresh.length + 1)) + i, 0, id));
+    return { queue: q, nNew: fresh.length, nRev: reviews.length, practice: false };
+  }
+  // Nothing due and nothing new: optional practice of the soonest-due words.
+  // Practice never pushes a word further out; only "Again" counts.
+  function buildPractice() {
+    const ids = curriculum().filter(seen).sort((a, b) => S.srs[a].due.localeCompare(S.srs[b].due)).slice(0, LEN_CARDS[S.len]);
+    return { queue: ids, nNew: 0, nRev: ids.length, practice: true };
   }
 
   /* ---------- speech ----------
@@ -147,21 +196,25 @@
      ============================================================ */
   function renderHome() {
     const node = currentPlace().node;
-    const mission = buildMission();
-    const words = mission.filter(id => ITEMS[id].kind === "word").length;
-    const phrases = mission.filter(id => ITEMS[id].kind === "phrase").length;
+    const m = buildMission();
     const didToday = missionsToday();
+    const pick = `<div class="lenpick" role="group" aria-label="Mission length">${[5, 10, 15].map(n =>
+      `<button class="lenbtn${S.len === n ? " on" : ""}" data-len="${n}">${n} min</button>`).join("")}</div>`;
 
     let ctaBlock;
-    if (mission.length === 0) {
-      ctaBlock = `<div class="node-meta">Nothing due right now — your brain's still digesting. Come back later.</div>
-                  <button class="cta secondary" id="go">Review anyway</button>`;
+    if (m.queue.length === 0) {
+      ctaBlock = `${pick}<div class="node-meta">All caught up — nothing due and no new words left right now. Your brain's digesting.</div>
+                  <button class="cta secondary" id="go">PRACTICE ANYWAY</button>`;
     } else {
-      const meta = `${words} word${words!==1?"s":""}${phrases?` + ${phrases} phrase${phrases>1?"s":""}`:""} · ~2 min`;
+      const parts = [];
+      if (m.nRev) parts.push(`${m.nRev} to review`);
+      if (m.nNew) parts.push(`${m.nNew} new word${m.nNew !== 1 ? "s" : ""}`);
+      const meta = parts.join(" · ") + (m.nNew === 0 && m.nRev >= LEN_CARDS[S.len] ? " — catching up first" : "");
       ctaBlock = `
         <div class="node-name">${esc(node.title)} <span style="color:var(--ink-faint);font-weight:500;font-size:14px">· ${esc(node.en)}</span></div>
-        <div class="node-meta">${didToday ? "Bonus round — " : "Today's mission · "}${meta}</div>
+        <div class="node-meta">${didToday ? "Bonus round · " : "Today · "}${meta}</div>
         <div class="nodebar"><i style="width:${Math.round(nodeSeen(node)/node.items.length*100)}%"></i></div>
+        ${pick}
         <button class="cta" id="go">${didToday ? "ONE MORE MISSION" : "START MISSION"}</button>`;
     }
 
@@ -173,7 +226,8 @@
       <div class="mcard">${ctaBlock}</div>
       ${renderMap()}
     `);
-    if ($("go")) $("go").onclick = startMission;
+    if ($("go")) $("go").onclick = () => startMission(m.queue.length ? m : buildPractice());
+    document.querySelectorAll(".lenbtn").forEach(b => b.onclick = () => { S.len = +b.dataset.len; save(); renderHome(); });
     bindMap();
   }
 
@@ -212,33 +266,50 @@
   /* ============================================================
      MISSION FLOW — fixed steps, one action each
      ============================================================ */
-  let mission = [], step = 0, requeued = null;
-  function startMission() { mission = buildMission(); step = 0; requeued = new Set(); if (!mission.length) return; renderStep(); }
+  // A mission is a queue of card ids. Words still being learned get pushed back
+  // into the queue a few cards later, so a new word comes round 2+ times.
+  let M = null;
+  function startMission(m) {
+    M = { ...m, queue: m.queue.slice(), pos: 0, againN: {}, looks: 0, known: 0, newIds: m.queue.filter(id => !seen(id)) };
+    if (!M.queue.length) return;
+    renderStep();
+  }
 
   function renderStep() {
-    const item = ITEMS[mission[step]];
-    const n = mission.length;
+    const id = M.queue[M.pos], item = ITEMS[id], st = S.srs[id];
     const tag = item.topic ? "catch the topic" : item.type === "glue" ? "glue word" : item.kind === "phrase" ? "phrase" : (item.pos === "verb" ? "verb" : "word");
+    const badge = !st ? ["new", "new word"] : st.state === "learning" ? ["learning", "learning"] : st.state === "known" ? ["known", "quick check"] : ["review", "review"];
+    const left = M.queue.length - M.pos;
     H(`
       <div class="steps-top">
-        <div class="pbar"><i style="width:${Math.round(step / n * 100)}%"></i></div>
-        <div class="pstep">${step + 1}/${n}</div>
+        <div class="pbar"><i style="width:${Math.round(M.pos / M.queue.length * 100)}%"></i></div>
+        <div class="pstep">${left} left</div>
       </div>
-      <div class="card">
-        <span class="card-tag">${tag}</span>
-        ${item.img ? `<div class="img-emoji">${item.img}</div>` : ""}
+      <div class="card fcard" id="fc">
+        <div class="card-top"><span class="card-tag">${tag}</span><span class="state-tag s-${badge[0]}">${badge[1]}</span></div>
         <div class="phrase">${esc(item.pl)}</div>
         <div class="pron">${esc(item.pron || "")}</div>
         <button class="listen" id="listen"><span class="play">▶</span> Listen</button>
-        <div class="reveal-zone" id="rz"><button class="showbtn" id="showBtn">Show meaning</button></div>
+        <div id="back"></div>
+        <div class="fliphint" id="fliphint"><span>↻</span> Tap the card to flip</div>
       </div>
+      ${st && st.state === "known" ? "" : `<button class="knowit" id="know">I know this already — skip it</button>`}
     `);
-    $("listen").onclick = (e) => playItem(item, e.currentTarget);
-    $("showBtn").onclick = () => reveal(item);
+    $("listen").onclick = (e) => { e.stopPropagation(); playItem(item, e.currentTarget); };
+    $("fc").onclick = () => { if (!$("fc").classList.contains("flipped")) flip(item); };
+    if ($("know")) $("know").onclick = () => knowIt(id);
+    playItem(item, $("listen"));
+  }
+
+  function flip(item) {
+    const fc = $("fc");
+    fc.classList.add("flipped", "flipping");
+    setTimeout(() => { reveal(item); fc.classList.remove("flipping"); }, 170);
   }
 
   function reveal(item) {
     let body = "";
+    if (item.img) body += `<div class="img-emoji">${item.img}</div>`;
     if (item.topic) body += `<div class="topic">Catch the topic → <b>${esc(item.topic)}</b></div>`;
     body += `<div class="meaning">${esc(item.en)}</div>`;
     if (item.kind === "phrase") {
@@ -250,28 +321,49 @@
       if (forms) body += `<div class="forms">${forms}</div>`;
       if (item.ex) body += `<div class="example"><b>${esc(item.ex)}</b> &nbsp;<span>${esc(item.exEn)}</span></div>`;
     }
-    $("rz").innerHTML = `
+    const lbl = (g) => (M.practice && g !== "again") ? "no change" : whenLabel(item.id, g);
+    $("fliphint").remove();
+    $("back").innerHTML = `
       <div class="panel">
         ${body}
-        <div class="rate">
-          <button class="btn btn-ghost" id="again">Not yet</button>
-          <button class="btn btn-primary" id="got">Rozumiem ✓</button>
+        <div class="grades">
+          <button class="gbtn g-again" data-g="again">Again<small>${lbl("again")}</small></button>
+          <button class="gbtn g-good" data-g="good">Got it<small>${lbl("good")}</small></button>
+          <button class="gbtn g-easy" data-g="easy">Easy<small>${lbl("easy")}</small></button>
         </div>
         <button class="heard" id="heard">✦ I heard this with my family</button>
       </div>`;
-    $("got").onclick = () => nextStep(item, true);
-    $("again").onclick = () => nextStep(item, false);
-    $("heard").onclick = () => { addConnection(item); toast("Logged as a connection ✦"); };
+    document.querySelectorAll(".gbtn").forEach(b => b.onclick = (e) => { e.stopPropagation(); grade(item.id, b.dataset.g); });
+    $("heard").onclick = (e) => { e.stopPropagation(); addConnection(item); toast("Logged as a connection ✦"); };
   }
 
-  function nextStep(item, got) {
-    rate(item.id, got);
-    // Give a missed word ONE more look later this mission — but only once,
-    // so "Not yet" always moves forward and the mission always ends.
-    if (!got && requeued && !requeued.has(item.id)) { requeued.add(item.id); mission.push(item.id); }
-    step++;
+  function grade(id, g) {
+    if (!(M.practice && g !== "again")) {
+      const { st, again } = schedule(S.srs[id], g);
+      let requeue = again;
+      if (g === "again") {
+        M.againN[id] = (M.againN[id] || 0) + 1;
+        // stubborn word: stop drilling it today, it comes back first thing tomorrow
+        if (M.againN[id] >= MAX_AGAIN) { requeue = false; st.due = addDays(todayStr(), 1); }
+      }
+      S.srs[id] = st;
+      if (requeue) M.queue.splice(Math.min(M.pos + 1 + (g === "again" ? 3 : 6), M.queue.length), 0, id);
+    }
+    advance();
+  }
+
+  function knowIt(id) {
+    markKnown(id);
+    M.known++;
+    M.queue = M.queue.filter((x, i) => i <= M.pos || x !== id);
+    toast("Skipped ✓ — a quick check in a month or two");
+    advance();
+  }
+
+  function advance() {
+    M.looks++; M.pos++;
     save(); renderStreak();
-    if (step >= mission.length) return finishMission();
+    if (M.pos >= M.queue.length) return finishMission();
     renderStep();
   }
 
@@ -280,10 +372,15 @@
     S.missions[t] = (S.missions[t] || 0) + 1;
     markShowedUp(); save(); renderStreak(); confetti();
     const s = streak();
+    const banked = M.newIds.filter(id => S.srs[id] && S.srs[id].state === "review").length;
+    const stats = [`${M.looks} cards`];
+    if (banked) stats.push(`${banked} new word${banked !== 1 ? "s" : ""} in the bank`);
+    if (M.known) stats.push(`${M.known} marked known`);
     H(`
       <div class="done">
         <div class="seed">🛰️</div>
         <h2>MISSION COMPLETE</h2>
+        <div class="dstats">${stats.join(" · ")}</div>
         <p>${s > 1 ? `Day ${s} in orbit. Small and steady — that's the whole game.` : "You showed up. That's the whole game."}</p>
         <p style="margin-top:14px;color:var(--ink)">Caught any Polish with your family today?</p>
         <div class="more">
