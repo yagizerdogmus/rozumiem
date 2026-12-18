@@ -10,6 +10,7 @@
   "use strict";
 
   const { DECK, VOCAB, NOUNS, STAGES } = window;
+  const VERB_USES = window.VERB_USES || {};
   const KEY = "rozumiem.v2";
   const OLD_BOXES = [1, 1, 2, 4, 8, 16, 32];   // pre-2026-12-18 scheduler, only for migrating saves
   // Mission length: he picks 5 / 10 / 15 min (remembered). ~4 cards a minute.
@@ -164,7 +165,18 @@
     speechSynthesis.speak(u);
   }
   let curAudio = null;
+  // A verb card shows one of its real sentences, rotating with each review,
+  // so jedz / jesz / zjadłaś / jemy all get heard as the same verb.
+  function useFor(id) {
+    const u = VERB_USES[id]; if (!u || !u.length) return null;
+    const k = ((S.srs[id] && S.srs[id].reps) || 0) % u.length;
+    return { pl: u[k][0], en: u[k][1], label: u[k][2], clip: `${id}_${k + 1}` };
+  }
+  const plain = (s) => s.replace(/\*/g, "");
+  const marked = (s) => esc(s).replace(/\*([^*]+)\*/g, "<mark>$1</mark>");
+
   function playItem(item, btn) {
+    if (item.use) item = { id: item.use.clip, pl: plain(item.use.pl) };
     if (curAudio) { try { curAudio.pause(); } catch {} curAudio = null; }
     speechSynthesis && speechSynthesis.cancel();
     let handled = false;
@@ -285,7 +297,9 @@
   }
 
   function renderStep() {
-    const id = M.queue[M.pos], item = ITEMS[id], st = S.srs[id];
+    const id = M.queue[M.pos], st = S.srs[id];
+    const use = useFor(id);
+    const item = use ? { ...ITEMS[id], use } : ITEMS[id];
     const tag = item.topic ? "catch the topic" : item.type === "glue" ? "glue word" : item.kind === "phrase" ? "phrase" : (item.pos === "verb" ? "verb" : "word");
     const badge = !st ? ["new", "new word"] : st.state === "learning" ? ["learning", "learning"] : st.state === "known" ? ["known", "quick check"] : ["review", "review"];
     const left = M.queue.length - M.pos;
@@ -296,8 +310,8 @@
       </div>
       <div class="card fcard" id="fc">
         <div class="card-top"><span class="card-tag">${tag}</span><span class="state-tag s-${badge[0]}">${badge[1]}</span></div>
-        <div class="phrase">${esc(item.pl)}</div>
-        <div class="pron">${esc(item.pron || "")}</div>
+        ${use ? `<div class="phrase">${marked(use.pl)}</div><div class="pron"></div>`
+              : `<div class="phrase">${esc(item.pl)}</div><div class="pron">${esc(item.pron || "")}</div>`}
         <button class="listen" id="listen"><span class="play">▶</span> Listen</button>
         <div id="back"></div>
         <div class="fliphint" id="fliphint"><span>↻</span> Tap the card to flip</div>
@@ -320,6 +334,14 @@
     let body = "";
     if (item.img) body += `<div class="img-emoji">${item.img}</div>`;
     if (item.topic) body += `<div class="topic">Catch the topic → <b>${esc(item.topic)}</b></div>`;
+    if (item.use) {
+      // verb card: the sentence's meaning, then which verb it is and what form
+      body += `<div class="meaning">${esc(item.use.en)}</div>`;
+      body += `<div class="verbroot"><span>from</span> <b>${esc(item.pl)}</b> · ${esc(item.en)}<div class="uselabel">${esc(item.use.label)}</div></div>`;
+      const forms = (item.forms || "").split("·").map(s => s.trim()).filter(Boolean)
+        .map(f => `<span class="form-chip">${esc(f)}</span>`).join("");
+      if (forms) body += `<div class="forms">${forms}</div>`;
+    } else {
     body += `<div class="meaning">${esc(item.en)}</div>`;
     if (item.kind === "phrase") {
       if (item.lit) body += `<div class="literal">${esc(item.lit)}</div>`;
@@ -329,6 +351,7 @@
         .map(f => `<span class="form-chip">${esc(f)}</span>`).join("");
       if (forms) body += `<div class="forms">${forms}</div>`;
       if (item.ex) body += `<div class="example"><b>${esc(item.ex)}</b> &nbsp;<span>${esc(item.exEn)}</span></div>`;
+    }
     }
     const lbl = (g) => (M.practice && g !== "again") ? "no change" : whenLabel(item.id, g);
     $("fliphint").remove();
@@ -343,7 +366,7 @@
         <button class="heard" id="heard">✦ I heard this with my family</button>
       </div>`;
     document.querySelectorAll(".gbtn").forEach(b => b.onclick = (e) => { e.stopPropagation(); grade(item.id, b.dataset.g); });
-    $("heard").onclick = (e) => { e.stopPropagation(); addConnection(item); toast("Logged as a connection ✦"); };
+    $("heard").onclick = (e) => { e.stopPropagation(); addConnection(item.use ? { pl: plain(item.use.pl), en: item.use.en } : item); toast("Logged as a connection ✦"); };
   }
 
   function grade(id, g) {

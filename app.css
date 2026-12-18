@@ -304,3 +304,12 @@ button { font-family: inherit; cursor: pointer; color: inherit; }
   font-family: "DM Sans"; font-weight: 600; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; padding: 10px; }
 .dstats { display: inline-block; margin: 0 0 12px; padding: 6px 14px; border-radius: 99px; background: var(--mint-2);
   color: var(--mint-d); border: 2px solid var(--mint-d); font-family: "Fredoka"; font-weight: 600; font-size: 14px; }
+
+/* verb cards: real sentence with the verb form highlighted */
+.phrase mark { background: none; color: var(--orange); text-decoration: underline; text-decoration-thickness: 3px;
+  text-underline-offset: 5px; text-decoration-color: var(--yellow); }
+.verbroot { margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--card); border: 2px dashed var(--lilac);
+  color: var(--ink); font-size: 15px; }
+.verbroot span { color: var(--ink-faint); }
+.verbroot b { font-family: "Fredoka"; color: var(--violet); font-size: 17px; }
+.uselabel { margin-top: 4px; font-family: "Fredoka"; font-weight: 600; font-size: 12px; letter-spacing: .05em; text-transform: uppercase; color: var(--orange-d); }
