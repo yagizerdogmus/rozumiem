@@ -53,6 +53,13 @@
     const o = S.srs[id];
     if (!o.state) S.srs[id] = { state: "review", step: 0, ivl: OLD_BOXES[o.box || 0] || 1, ease: START_EASE, reps: o.reps || 1, lapses: 0, due: o.due || todayStr() };
   });
+  // One-time (2026-12-18): words tapped "Rozumiem" under the old system were never really
+  // drilled — he asked for all of them back in the queue now. Reset to a 1-day gap, due today.
+  // ("known" skips are left alone.)
+  if (!S.recall1) {
+    Object.values(S.srs).forEach(st => { if (st.state !== "known") { if (st.state === "review") st.ivl = 1; st.due = todayStr(); } });
+    S.recall1 = true; save();
+  }
 
   // Pure: what happens to card `prev` if graded `grade`. Returns { st, again }
   // where `again` = show it again later in this same session.
@@ -194,7 +201,9 @@
   /* ============================================================
      HOME — the mission hub (one clear action) + the path
      ============================================================ */
+  let pendingReload = false;
   function renderHome() {
+    if (pendingReload) { location.reload(); return; }
     const node = currentPlace().node;
     const m = buildMission();
     const didToday = missionsToday();
@@ -430,5 +439,17 @@
   /* ---------- boot ---------- */
   renderStreak();
   renderHome();
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  // Updates: check for a new version whenever the app is opened or brought back from the
+  // background (iPhone PWAs often resume without reloading). When a new version takes over,
+  // reload at the next safe moment — never in the middle of a mission.
+  if ("serviceWorker" in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(reg => {
+      document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });
+    }).catch(() => {});
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController) return;            // first install, nothing to refresh
+      if (!M || !$("fc")) location.reload(); else pendingReload = true;
+    });
+  }
 })();

@@ -1,7 +1,7 @@
 /* Offline-first cache. The review loop — including audio — must work with no network.
    NOTE: the audio list is generated to match data.js — rebuild with tools/gen_audio.sh,
    then regenerate this file (see tools/gen_audio.sh notes). */
-const CACHE = "rozumiem-v6";
+const CACHE = "rozumiem-v7";
 const ASSETS = [
   ".", "index.html", "app.css", "app.js", "data.js", "manifest.webmanifest",
   "icon.svg", "audio/p01.m4a", "audio/p02.m4a", "audio/p03.m4a", "audio/p04.m4a", "audio/p05.m4a",
@@ -54,7 +54,10 @@ const ASSETS = [
 ];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  // cache: "reload" = skip the browser's HTTP cache, so a new version never caches stale files
+  e.waitUntil(caches.open(CACHE)
+    .then(c => c.addAll(ASSETS.map(a => new Request(a, { cache: "reload" }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {
@@ -68,6 +71,18 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  // App shell (page, code, styles, words, manifest): network first, so updates show up
+  // on the next open; fall back to the cache offline. Audio + icons: cache first.
+  const shell = e.request.mode === "navigate" || /\.(html|js|css|webmanifest)$/.test(url.pathname);
+  if (shell) {
+    e.respondWith(
+      fetch(e.request, { cache: "no-cache" }).then(res => {
+        if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {}); }
+        return res;
+      }).catch(() => caches.match(e.request).then(hit => hit || (e.request.mode === "navigate" ? caches.match("index.html") : undefined)))
+    );
+    return;
+  }
   e.respondWith(
     caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
       const copy = res.clone();

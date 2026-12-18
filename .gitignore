@@ -10,3 +10,4 @@ tools/
 # derived / local
 dist/
 node_modules/
+icon-options/
